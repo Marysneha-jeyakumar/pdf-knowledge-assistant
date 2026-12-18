@@ -1,0 +1,11 @@
+langchain
+langchain-core
+langchain-text-splitters
+langchain-huggingface
+langchain-chroma
+langchain-anthropic
+pymupdf
+sentence-transformers
+python-dotenv
+pytest
+rank-bm25
