@@ -19,6 +19,7 @@ TOP_DOCUMENTS = 4
 
 # NODE 1 - QUERY CLASSIFICATION
 
+
 def classify_query_node(state: RAGState) -> dict:
 
     question = state["question"].strip()
@@ -28,11 +29,20 @@ def classify_query_node(state: RAGState) -> dict:
 
     query_type = classify_query(question)
 
-    search_query = question
+    search_query = state.get(
+        "resolved_question",
+        question
+    )
 
-    if query_type == "overview":
+    if state.get("needs_clarification", False):
 
-        search_query = "abstract introduction conclusion summary"
+        query_type = "clarification"
+
+    elif query_type == "overview":
+
+        search_query = (
+            "abstract introduction conclusion summary"
+        )
 
     print(f"\n[Classifier] Query type: {query_type}")
 
@@ -52,10 +62,13 @@ def classify_query_node(state: RAGState) -> dict:
         "sources": []
     }
 
-
 def route_after_classification(state: RAGState) -> str:
 
-    if state["query_type"] == "greeting":
+    if state["query_type"] in [
+        "greeting",
+        "clarification"
+    ]:
+
         return "direct_response"
 
     return "retrieve_documents"
@@ -67,11 +80,22 @@ def direct_response_node(state: RAGState) -> dict:
 
     print("[Graph] Direct response")
 
-    return {
-        "answer": (
+    if state["query_type"] == "clarification":
+
+        answer = (
+            "Could you specify which topic, dataset "
+            "or document you are referring to?"
+        )
+
+    else:
+
+        answer = (
             "Hello! I am your PDF Knowledge Base Assistant. "
             "Ask me a question about your indexed documents."
-        ),
+        )
+
+    return {
+        "answer": answer,
         "sources": []
     }
 

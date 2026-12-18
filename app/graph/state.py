@@ -3,6 +3,8 @@ from typing import TypedDict, NotRequired
 
 from langchain_core.documents import Document
 
+from langgraph.graph import MessagesState
+
 from app.rag.draft import Evidence
 
 
@@ -15,10 +17,19 @@ class AssistantState(TypedDict):
     response: NotRequired[str]
 
 
-class RAGState(TypedDict):
+class RAGState(MessagesState):
 
     # User input
     question: str
+
+    # Conversation context
+    resolved_question: NotRequired[str]
+
+    last_topic: NotRequired[str]
+
+    is_follow_up: NotRequired[bool]
+
+    needs_clarification: NotRequired[bool]
 
     # Query understanding
     query_type: NotRequired[str]

@@ -1,7 +1,16 @@
 
-from langgraph.graph import StateGraph, START, END
+from langgraph.graph import (
+    StateGraph,
+    START,
+    END
+)
 
 from app.graph.state import RAGState
+
+from app.graph.memory import (
+    prepare_turn_node,
+    remember_turn_node
+)
 
 from app.graph.rag_nodes import (
     classify_query_node,
@@ -19,11 +28,27 @@ from app.graph.rag_nodes import (
 )
 
 
-def build_rag_graph(retriever, draft_chain):
+def build_rag_graph(
+    retriever,
+    draft_chain,
+    checkpointer=None
+):
 
     builder = StateGraph(RAGState)
 
-    # Register nodes
+    # Register conversation memory nodes
+
+    builder.add_node(
+        "prepare_turn",
+        prepare_turn_node
+    )
+
+    builder.add_node(
+        "remember_turn",
+        remember_turn_node
+    )
+
+    # Register existing RAG nodes
 
     builder.add_node(
         "classify_query",
@@ -70,14 +95,19 @@ def build_rag_graph(retriever, draft_chain):
         fallback_answer_node
     )
 
-    # Entry point
+    # Prepare conversation context
 
     builder.add_edge(
         START,
+        "prepare_turn"
+    )
+
+    builder.add_edge(
+        "prepare_turn",
         "classify_query"
     )
 
-    # Decision 1 - Does the query require retrieval?
+    # Query classification
 
     builder.add_conditional_edges(
         "classify_query",
@@ -88,7 +118,12 @@ def build_rag_graph(retriever, draft_chain):
         }
     )
 
-    builder.add_edge("direct_response", END)
+    # Direct response also needs to be remembered
+
+    builder.add_edge(
+        "direct_response",
+        "remember_turn"
+    )
 
     # Retrieval pipeline
 
@@ -102,7 +137,7 @@ def build_rag_graph(retriever, draft_chain):
         "grade_documents"
     )
 
-    # Decision 2 - Are the documents relevant?
+    # Relevance decisions
 
     builder.add_conditional_edges(
         "grade_documents",
@@ -121,24 +156,38 @@ def build_rag_graph(retriever, draft_chain):
         "retrieve_documents"
     )
 
-    # Answer verification
+    # Validate generated evidence
 
     builder.add_edge(
         "generate_answer",
         "verify_answer"
     )
 
-    # Decision 3 - Is the supporting evidence valid?
-
     builder.add_conditional_edges(
         "verify_answer",
         route_after_verification,
         {
-            "complete": END,
+            "complete": "remember_turn",
             "fallback_answer": "fallback_answer"
         }
     )
 
-    builder.add_edge("fallback_answer", END)
+    # Remember fallback responses
 
-    return builder.compile()
+    builder.add_edge(
+        "fallback_answer",
+        "remember_turn"
+    )
+
+    # Finish the conversation turn
+
+    builder.add_edge(
+        "remember_turn",
+        END
+    )
+
+    # Compile with optional memory support
+
+    return builder.compile(
+        checkpointer=checkpointer
+    )
