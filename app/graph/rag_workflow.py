@@ -1,9 +1,5 @@
 
-from langgraph.graph import (
-    StateGraph,
-    START,
-    END
-)
+from langgraph.graph import StateGraph, START, END
 
 from app.graph.state import RAGState
 
@@ -11,6 +7,8 @@ from app.graph.memory import (
     prepare_turn_node,
     remember_turn_node
 )
+
+from app.graph.observability import instrument_node
 
 from app.graph.rag_nodes import (
     classify_query_node,
@@ -36,67 +34,72 @@ def build_rag_graph(
 
     builder = StateGraph(RAGState)
 
-    # Register conversation memory nodes
+    # Reusable instrumented node registration
+    def register(name, function):
 
-    builder.add_node(
+        builder.add_node(
+            name,
+            instrument_node(name, function)
+        )
+
+    # Register conversation nodes
+    register(
         "prepare_turn",
         prepare_turn_node
     )
 
-    builder.add_node(
+    register(
         "remember_turn",
         remember_turn_node
     )
 
-    # Register existing RAG nodes
-
-    builder.add_node(
+    # Register RAG nodes
+    register(
         "classify_query",
         classify_query_node
     )
 
-    builder.add_node(
+    register(
         "direct_response",
         direct_response_node
     )
 
-    builder.add_node(
+    register(
         "retrieve_documents",
         make_retrieve_node(retriever)
     )
 
-    builder.add_node(
+    register(
         "rerank_documents",
         rerank_documents_node
     )
 
-    builder.add_node(
+    register(
         "grade_documents",
         grade_documents_node
     )
 
-    builder.add_node(
+    register(
         "rewrite_query",
         rewrite_query_node
     )
 
-    builder.add_node(
+    register(
         "generate_answer",
         make_generate_answer_node(draft_chain)
     )
 
-    builder.add_node(
+    register(
         "verify_answer",
         verify_answer_node
     )
 
-    builder.add_node(
+    register(
         "fallback_answer",
         fallback_answer_node
     )
 
-    # Prepare conversation context
-
+    # Entry point
     builder.add_edge(
         START,
         "prepare_turn"
@@ -107,8 +110,7 @@ def build_rag_graph(
         "classify_query"
     )
 
-    # Query classification
-
+    # Classification routing
     builder.add_conditional_edges(
         "classify_query",
         route_after_classification,
@@ -118,15 +120,12 @@ def build_rag_graph(
         }
     )
 
-    # Direct response also needs to be remembered
-
     builder.add_edge(
         "direct_response",
         "remember_turn"
     )
 
     # Retrieval pipeline
-
     builder.add_edge(
         "retrieve_documents",
         "rerank_documents"
@@ -137,8 +136,7 @@ def build_rag_graph(
         "grade_documents"
     )
 
-    # Relevance decisions
-
+    # Relevance routing
     builder.add_conditional_edges(
         "grade_documents",
         route_after_grading,
@@ -149,15 +147,13 @@ def build_rag_graph(
         }
     )
 
-    # Retrieval retry loop
-
+    # Retry loop
     builder.add_edge(
         "rewrite_query",
         "retrieve_documents"
     )
 
-    # Validate generated evidence
-
+    # Answer verification
     builder.add_edge(
         "generate_answer",
         "verify_answer"
@@ -172,21 +168,15 @@ def build_rag_graph(
         }
     )
 
-    # Remember fallback responses
-
     builder.add_edge(
         "fallback_answer",
         "remember_turn"
     )
 
-    # Finish the conversation turn
-
     builder.add_edge(
         "remember_turn",
         END
     )
-
-    # Compile with optional memory support
 
     return builder.compile(
         checkpointer=checkpointer

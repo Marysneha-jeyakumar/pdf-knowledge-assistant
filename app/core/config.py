@@ -59,3 +59,9 @@ LLM_PROVIDER = os.getenv(
     "LLM_PROVIDER",
     "mock"
 ).lower()
+
+CHECKPOINT_DIR = BASE_DIR / "data" / "checkpoints"
+
+CHECKPOINT_DB = (
+    CHECKPOINT_DIR / "conversations.sqlite"
+)

@@ -22,10 +22,7 @@ TOP_DOCUMENTS = 4
 
 def classify_query_node(state: RAGState) -> dict:
 
-    question = state["question"].strip()
-
-    if not question:
-        raise ValueError("Question cannot be empty")
+    question = state["question"]
 
     query_type = classify_query(question)
 
@@ -35,16 +32,12 @@ def classify_query_node(state: RAGState) -> dict:
     )
 
     if state.get("needs_clarification", False):
-
         query_type = "clarification"
 
     elif query_type == "overview":
-
         search_query = (
             "abstract introduction conclusion summary"
         )
-
-    print(f"\n[Classifier] Query type: {query_type}")
 
     return {
         "query_type": query_type,
@@ -68,37 +61,32 @@ def route_after_classification(state: RAGState) -> str:
         "greeting",
         "clarification"
     ]:
-
         return "direct_response"
 
     return "retrieve_documents"
-
 
 # NODE 2 - DIRECT RESPONSE
 
 def direct_response_node(state: RAGState) -> dict:
 
-    print("[Graph] Direct response")
-
     if state["query_type"] == "clarification":
 
         answer = (
-            "Could you specify which topic, dataset "
-            "or document you are referring to?"
+            "Which topic or dataset are you referring to? "
+            "Please provide more details."
         )
 
     else:
 
         answer = (
             "Hello! I am your PDF Knowledge Base Assistant. "
-            "Ask me a question about your indexed documents."
+            "Ask me about your indexed documents."
         )
 
     return {
         "answer": answer,
         "sources": []
     }
-
 
 # NODE 3 - HYBRID RETRIEVAL
 

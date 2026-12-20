@@ -6,3 +6,6 @@ __pycache__/
 data/chroma/
 data/pdfs/*
 !data/pdfs/.gitkeep
+data/checkpoints/
+data/checkpoints/
+.env

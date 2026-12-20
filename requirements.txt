@@ -9,3 +9,4 @@ sentence-transformers
 python-dotenv
 pytest
 rank-bm25
+langgraph-checkpoint-sqlite
