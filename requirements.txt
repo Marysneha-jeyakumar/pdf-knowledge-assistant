@@ -10,3 +10,8 @@ python-dotenv
 pytest
 rank-bm25
 langgraph-checkpoint-sqlite
+fastapi
+uvicorn
+python-multipart
+httpx
+anyio
