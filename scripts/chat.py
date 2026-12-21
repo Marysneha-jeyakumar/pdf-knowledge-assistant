@@ -9,6 +9,8 @@ from app.retrieval.vector_store import (
     create_vector_store
 )
 
+from langgraph.types import Command
+
 from app.retrieval.hybrid_retriever import (
     HybridRetriever
 )
@@ -168,10 +170,33 @@ def chat_loop(graph):
 
     print(
         "\nCommands: /new, /use ID, /history, "
-        "/state, /checkpoints, /resume, exit"
+        "/state, /checkpoints, /resume, /cancel, exit"
     )
 
     while True:
+
+        pending = get_pending_interrupts(
+            graph,
+            config
+        )
+
+        if pending:
+
+            print("\n[Waiting for clarification]")
+
+            for item in pending:
+
+                payload = item.value
+
+                if isinstance(payload, dict):
+
+                    print(
+                        payload.get("prompt", payload)
+                    )
+
+                else:
+
+                    print(payload)
 
         question = input("\nYou: ").strip()
 
@@ -181,6 +206,7 @@ def chat_loop(graph):
             break
 
         if not question:
+
             continue
 
         try:
@@ -202,28 +228,53 @@ def chat_loop(graph):
 
             if question == "/new":
 
-                thread_id = str(uuid4())
+                config = make_config(str(uuid4()))
 
-                config = make_config(thread_id)
+                print(
+                    "New conversation:",
+                    config["configurable"]["thread_id"]
+                )
 
-                print("New conversation:", thread_id)
                 continue
 
             if question.startswith("/use "):
 
-                thread_id = question[5:].strip()
+                new_thread = question[5:].strip()
 
-                if thread_id:
+                if new_thread:
 
-                    config = make_config(thread_id)
+                    config = make_config(new_thread)
 
-                    print("Active thread:", thread_id)
+                    print(
+                        "Active conversation:",
+                        new_thread
+                    )
 
                 continue
 
             snapshot = graph.get_state(config)
 
-            if question == "/resume":
+            # Handle a human-in-the-loop pause
+
+            if pending:
+
+                if question.startswith("/") \
+                        and question != "/cancel":
+
+                    print(
+                        "Enter a complete question "
+                        "or use /cancel."
+                    )
+
+                    continue
+
+                graph_input = Command(
+                    resume=question
+                )
+
+            # Recover from an execution error
+
+            elif question == "/resume":
 
                 if not snapshot.next:
 
@@ -232,7 +283,14 @@ def chat_loop(graph):
 
                 graph_input = None
 
+            # New conversation turn
+
             else:
+
+                if question == "/cancel":
+
+                    print("No pending clarification.")
+                    continue
 
                 if snapshot.next:
 
@@ -247,20 +305,34 @@ def chat_loop(graph):
                     "question": question
                 }
 
-            # Stream the graph exactly once
             result, metrics = run_live(
                 graph,
                 graph_input,
                 config
             )
 
+            if metrics["status"] == "paused":
+
+                # Don't display an unfinished answer
+
+                continue
+
             print_result(result, metrics)
 
         except Exception:
 
             import traceback
-
             traceback.print_exc()
+
+def get_pending_interrupts(graph, config):
+
+    snapshot = graph.get_state(config)
+
+    return [
+        item
+        for task in snapshot.tasks
+        for item in task.interrupts
+    ]
 
 
 def main():
@@ -283,11 +355,12 @@ def main():
     with open_checkpointer() as checkpointer:
 
         graph = build_rag_graph(
-            retriever,
-            draft_chain,
-            checkpointer=checkpointer
-        )
-
+    retriever,
+    draft_chain,
+    checkpointer=checkpointer,
+    parallel_retrieval=True,
+    human_clarification=True
+)
         chat_loop(graph)
 
 

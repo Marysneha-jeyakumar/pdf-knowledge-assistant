@@ -10,6 +10,8 @@ def stream_graph(graph, graph_input, config=None):
 
     node_timings = []
 
+    pending_interrupts = []
+
     for part in graph.stream(
         graph_input,
         config=config,
@@ -18,6 +20,7 @@ def stream_graph(graph, graph_input, config=None):
             "values",
             "custom"
         ],
+        subgraphs=True,
         version="v2"
     ):
 
@@ -25,8 +28,14 @@ def stream_graph(graph, graph_input, config=None):
 
         data = part["data"]
 
-        # Custom progress and timing events
+        namespace = part["ns"]
+
+        # Custom progress events
+
         if event_type == "custom":
+
+            if not isinstance(data, dict):
+                continue
 
             if data.get("event") == "node_finished":
 
@@ -37,7 +46,8 @@ def stream_graph(graph, graph_input, config=None):
 
             yield data
 
-        # Individual node state updates
+        # Individual state updates
+
         elif event_type == "updates":
 
             for node_name, update in data.items():
@@ -66,10 +76,15 @@ def stream_graph(graph, graph_input, config=None):
                     "summary": summary
                 }
 
-        # Accumulated state
-        elif event_type == "values":
+        # Only retain the ROOT graph state
+
+        elif event_type == "values" and not namespace:
 
             final_state = data
+
+            pending_interrupts = list(
+                part.get("interrupts", ())
+            )
 
     if final_state is None:
 
@@ -77,20 +92,31 @@ def stream_graph(graph, graph_input, config=None):
             "Graph did not return a final state."
         )
 
-    duration_ms = (
-        perf_counter() - started
-    ) * 1000
+    paused = bool(pending_interrupts)
 
     metrics = {
-        "total_duration_ms": round(duration_ms, 2),
+        "total_duration_ms": round(
+            (perf_counter() - started) * 1000,
+            2
+        ),
+
         "completed_nodes": len(node_timings),
-        "node_timings": node_timings
+
+        "node_timings": node_timings,
+
+        "status": (
+            "paused" if paused else "completed"
+        )
     }
 
     yield {
-        "event": "final",
+        "event": "paused" if paused else "final",
         "state": final_state,
-        "metrics": metrics
+        "metrics": metrics,
+        "interrupts": [
+            item.value
+            for item in pending_interrupts
+        ]
     }
 
 
@@ -104,16 +130,16 @@ def run_live(graph, graph_input, config=None):
         config
     ):
 
-        event_type = event["event"]
+        kind = event["event"]
 
-        if event_type == "node_started":
+        if kind == "node_started":
 
             print(
                 f"[START] {event['node']}",
                 flush=True
             )
 
-        elif event_type == "node_finished":
+        elif kind == "node_finished":
 
             print(
                 f"[DONE] {event['node']} "
@@ -121,15 +147,15 @@ def run_live(graph, graph_input, config=None):
                 flush=True
             )
 
-        elif event_type == "node_failed":
+        elif kind == "node_failed":
 
             print(
-                f"[FAILED] {event['node']} "
+                f"[ATTEMPT FAILED] {event['node']} "
                 f"- {event['error_type']}",
                 flush=True
             )
 
-        elif event_type == "state_update":
+        elif kind == "state_update":
 
             if event["summary"]:
 
@@ -138,14 +164,30 @@ def run_live(graph, graph_input, config=None):
                     flush=True
                 )
 
-        elif event_type == "final":
+        elif kind in ["final", "paused"]:
 
             final_event = event
+
+            if kind == "paused":
+
+                print("\n[WORKFLOW PAUSED]")
+
+                for payload in event["interrupts"]:
+
+                    if isinstance(payload, dict):
+
+                        print(
+                            payload.get("prompt", payload)
+                        )
+
+                    else:
+
+                        print(payload)
 
     if final_event is None:
 
         raise RuntimeError(
-            "Graph streaming did not complete."
+            "Graph streaming did not finish."
         )
 
     return (

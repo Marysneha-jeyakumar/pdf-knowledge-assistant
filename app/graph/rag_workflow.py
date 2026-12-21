@@ -10,6 +10,14 @@ from app.graph.memory import (
 
 from app.graph.observability import instrument_node
 
+from app.graph.human_review import (
+    clarify_question_node
+)
+
+from app.graph.subgraphs.retrieval import (
+    build_retrieval_subgraph
+)
+
 from app.graph.rag_nodes import (
     classify_query_node,
     route_after_classification,
@@ -29,12 +37,20 @@ from app.graph.rag_nodes import (
 def build_rag_graph(
     retriever,
     draft_chain,
-    checkpointer=None
+    checkpointer=None,
+    *,
+    parallel_retrieval=False,
+    human_clarification=False
 ):
+
+    if human_clarification and checkpointer is None:
+
+        raise ValueError(
+            "Human clarification requires a checkpointer."
+        )
 
     builder = StateGraph(RAGState)
 
-    # Reusable instrumented node registration
     def register(name, function):
 
         builder.add_node(
@@ -42,7 +58,8 @@ def build_rag_graph(
             instrument_node(name, function)
         )
 
-    # Register conversation nodes
+    # Conversation nodes
+
     register(
         "prepare_turn",
         prepare_turn_node
@@ -53,7 +70,8 @@ def build_rag_graph(
         remember_turn_node
     )
 
-    # Register RAG nodes
+    # Classification
+
     register(
         "classify_query",
         classify_query_node
@@ -64,10 +82,27 @@ def build_rag_graph(
         direct_response_node
     )
 
-    register(
-        "retrieve_documents",
-        make_retrieve_node(retriever)
-    )
+    # Choose retrieval implementation
+
+    if parallel_retrieval:
+
+        retrieval_graph = build_retrieval_subgraph(
+            retriever
+        )
+
+        builder.add_node(
+            "retrieve_documents",
+            retrieval_graph
+        )
+
+    else:
+
+        register(
+            "retrieve_documents",
+            make_retrieve_node(retriever)
+        )
+
+    # Existing RAG nodes
 
     register(
         "rerank_documents",
@@ -99,7 +134,39 @@ def build_rag_graph(
         fallback_answer_node
     )
 
-    # Entry point
+    # Human-in-the-loop clarification
+
+    if human_clarification:
+
+        builder.add_node(
+            "clarify_question",
+            clarify_question_node
+        )
+
+    # Classification routing
+
+    def classify_route(state):
+
+        if (
+            human_clarification
+            and state.get("query_type") == "clarification"
+        ):
+
+            return "clarify_question"
+
+        return route_after_classification(state)
+
+    routes = {
+        "direct_response": "direct_response",
+        "retrieve_documents": "retrieve_documents"
+    }
+
+    if human_clarification:
+
+        routes["clarify_question"] = "clarify_question"
+
+    # Graph connections
+
     builder.add_edge(
         START,
         "prepare_turn"
@@ -110,14 +177,10 @@ def build_rag_graph(
         "classify_query"
     )
 
-    # Classification routing
     builder.add_conditional_edges(
         "classify_query",
-        route_after_classification,
-        {
-            "direct_response": "direct_response",
-            "retrieve_documents": "retrieve_documents"
-        }
+        classify_route,
+        routes
     )
 
     builder.add_edge(
@@ -125,7 +188,6 @@ def build_rag_graph(
         "remember_turn"
     )
 
-    # Retrieval pipeline
     builder.add_edge(
         "retrieve_documents",
         "rerank_documents"
@@ -136,7 +198,6 @@ def build_rag_graph(
         "grade_documents"
     )
 
-    # Relevance routing
     builder.add_conditional_edges(
         "grade_documents",
         route_after_grading,
@@ -147,13 +208,11 @@ def build_rag_graph(
         }
     )
 
-    # Retry loop
     builder.add_edge(
         "rewrite_query",
         "retrieve_documents"
     )
 
-    # Answer verification
     builder.add_edge(
         "generate_answer",
         "verify_answer"
